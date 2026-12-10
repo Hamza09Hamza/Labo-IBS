@@ -695,6 +695,7 @@ async function loadMapped(machine) {
   state.mappings = data.entries;
   state.editable = data.editable;
   state.hasOrderCodes = !!data.has_order_codes;
+  state.builtinOrderCodes = data.builtin_order_codes || {};
   document.getElementById("addMappingBtn").style.display = data.editable ? "inline-flex" : "none";
   renderMappedTable(document.getElementById("mappedSearch").value);
 }
@@ -967,6 +968,24 @@ const fOrderCode = document.getElementById("fOrderCode");
 const fPreferred = document.getElementById("fPreferred");
 const orderCodeHint = document.getElementById("orderCodeHint");
 const ORDER_CODE_HINT = orderCodeHint.textContent;
+
+// Built-in Selectra tests keep their confirmed Nom abrégé: show it locked,
+// whether the dialog was opened from Mapped, Pending, or a typed code.
+function applyBuiltinOrderCode() {
+  const builtin = (state.builtinOrderCodes || {})[fCode.value.trim()];
+  if (builtin) {
+    fOrderCode.value = builtin;
+    fPreferred.checked = false;
+  } else if (fOrderCode.disabled) {
+    fOrderCode.value = "";
+  }
+  fOrderCode.disabled = !!builtin;
+  fPreferred.disabled = !!builtin;
+  orderCodeHint.textContent = builtin
+    ? "Built-in Selectra test: its Nom abrégé is fixed. Only where results are filed can be changed."
+    : ORDER_CODE_HINT;
+}
+fCode.addEventListener("input", applyBuiltinOrderCode);
 const deleteBtn = document.getElementById("deleteMappingBtn");
 
 // pickedTargets is the actual list that gets saved - almost always one
@@ -1062,6 +1081,7 @@ function renderCodeResults(filter) {
       <div class="cr-meta">${escapeHtml(p.sample_value || "")} ${escapeHtml(p.sample_unit || "")} · seen ${p.seen_count}×</div>`;
     div.addEventListener("click", () => {
       fCode.value = p.test_code;
+      applyBuiltinOrderCode();
       updateModalTitle();
       codeResults.classList.remove("open");
     });
@@ -1133,14 +1153,11 @@ function openEditModal(entry, isNewFromPending = false) {
   }
 
   orderCodeField.hidden = !state.hasOrderCodes;
-  const builtin = !!entry.machine_code_builtin;
-  fOrderCode.value = entry.machine_code || "";
-  fPreferred.checked = !!entry.preferred_for_orders;
-  fOrderCode.disabled = builtin;
-  fPreferred.disabled = builtin;
-  orderCodeHint.textContent = builtin
-    ? "Built-in Selectra test: its Nom abrégé is fixed. Only where results are filed can be changed."
-    : ORDER_CODE_HINT;
+  // Entries from the Mapped tab carry their order code; Pending rows don't.
+  const saved = (state.mappings || []).find((r) => r.code === entry.code) || entry;
+  fOrderCode.value = saved.machine_code || "";
+  fPreferred.checked = !!saved.preferred_for_orders;
+  applyBuiltinOrderCode();
 
   modalAlert.hidden = true;
   deleteBtn.hidden = !state.editingCode;

@@ -66,6 +66,10 @@ class AdminOrderCodesCase(unittest.TestCase):
         self.assertEqual(self.put("Creatinine", machine_code="Crea").status_code, 200)
         self.assertEqual(self.put("Creatinine", machine_code="zz").status_code, 409)
 
+    def test_builtin_codes_listed_for_pending_dialog(self):
+        data, _ = self.entries()
+        self.assertEqual(data["builtin_order_codes"]["Cholesterol HDL"], "HDL")
+
     def test_other_machines_have_no_order_codes(self):
         data, _ = self.entries("cyanvision")
         self.assertFalse(data["has_order_codes"])

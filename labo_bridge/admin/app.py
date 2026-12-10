@@ -434,11 +434,21 @@ def api_machine_mappings(machine):
         "machine": machine,
         "editable": me.list_machines().get(machine, False),
         "has_order_codes": machine == "selectra",
+        # Built-in Selectra codes, so the edit dialog can lock the field even
+        # for a code opened from Pending (no mapping entry yet).
+        "builtin_order_codes": _builtin_order_codes(machine),
         "entries": entries,
     })
 
 
 _NO_ORDER_CODE = {"machine_code": None, "machine_code_builtin": False, "preferred_for_orders": False}
+
+
+def _builtin_order_codes(machine):
+    if machine != "selectra":
+        return {}
+    from selectra_host_query.protocol import KNOWN_SHORT_CODES
+    return dict(KNOWN_SHORT_CODES)
 
 
 def _order_codes(machine):
