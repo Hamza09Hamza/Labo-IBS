@@ -17,7 +17,7 @@ The session supplies sample ID, patient, analyzer, source address, and specimen 
 
 ## Curated matching
 
-`labo_bridge/mappings.py` is the runtime mapping source of truth. `matcher.match_all(machine, test_code)` may resolve one analyzer code to one or more clinic destinations:
+The runtime mapping source of truth is Postgres (`labo_bridge.mappings`, plus `labo_bridge.machine_tests` for order-side analyzer codes), read through `labo_bridge/mapping_store.py` with a 10-second cache. `labo_bridge/mappings.py` is only the one-time seed and the fallback if Postgres was never reachable since startup. Edit mappings through the admin UI or the mappings API (`docs/ORDER_API.md`), never by editing mappings.py on the server. `matcher.match_all(machine, test_code)` may resolve one analyzer code to one or more clinic destinations:
 
 - composed parameter: `param_id` plus its service context;
 - complete non-composed examination: `service_tarification_id` without a parameter.

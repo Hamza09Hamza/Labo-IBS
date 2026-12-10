@@ -6,6 +6,8 @@ import socket
 import threading
 from random import SystemRandom
 
+from labo_bridge import mapping_store
+
 from . import protocol
 
 
@@ -178,7 +180,12 @@ class SelectraHostQueryServer:
         extra_aliases = {
             row["alias"]: row["target_code"] for row in self.store.list_test_aliases()
         }
-        return protocol.build_order_records(order, enabled, extra_aliases)
+        registered_tests = {
+            name: test["machine_code"]
+            for name, test in mapping_store.get_machine_tests("selectra").items()
+            if test["machine_code"]
+        }
+        return protocol.build_order_records(order, enabled, extra_aliases, registered_tests)
 
     def _run(self):
         try:

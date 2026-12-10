@@ -92,6 +92,24 @@
         </div>
       </details>
 
+      <details class="manual-tools panel" id="selectraTestsPanel">
+        <summary><span><strong>New Selectra tests</strong><small>Register a test created on the Selectra (name + Nom abrégé) so it can be ordered and its results mapped</small></span><span aria-hidden="true">+</span></summary>
+        <div class="alias-body">
+          <p class="policy-warning">Copy the name and Nom abrégé exactly as shown in the Selectra test parameters screen (the code is case-sensitive, max 4 characters). The clinic exam decides where results are filed; leave it empty to only enable ordering. Built-in tests cannot be changed here.</p>
+          <form id="selectraTestForm" class="alias-form" novalidate>
+            <label class="field field-wide"><span>Selectra test name</span><input id="stName" autocomplete="off" required placeholder="e.g. HDL BIOLABO"></label>
+            <label class="field"><span>Nom abrégé (code)</span><input id="stCode" autocomplete="off" required maxlength="4" placeholder="e.g. hdlb"></label>
+            <label class="field"><span>Clinic exam ID (service_tarification_id)</span><input id="stServiceId" inputmode="numeric" autocomplete="off" placeholder="e.g. 374"></label>
+            <label class="field"><span>Clinic exam name</span><input id="stServiceName" autocomplete="off" placeholder="e.g. Cholestérol HDL"></label>
+            <label class="field"><span>Param ID (only for composed exams)</span><input id="stParamId" inputmode="numeric" autocomplete="off"></label>
+            <label class="field"><span><input type="checkbox" id="stPreferred"> Use this test when that clinic exam is ordered</span></label>
+            <button class="primary-action" type="submit" id="addSelectraTestButton"><span>Register test</span></button>
+          </form>
+          <div class="form-alert" id="selectraTestFormAlert" role="alert" hidden></div>
+          <div class="alias-list" id="selectraTestList"><p class="alias-empty">No registered tests yet.</p></div>
+        </div>
+      </details>
+
       <details class="manual-tools panel" id="aliasPanel">
         <summary><span><strong>Test-name mapping panel</strong><small>Add extra wording that should route to an already-installed Selectra method</small></span><span aria-hidden="true">+</span></summary>
         <div class="alias-body">

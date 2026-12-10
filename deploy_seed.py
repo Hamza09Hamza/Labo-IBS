@@ -9,13 +9,10 @@ What it does, in order:
   1. Creates the labo_bridge schema and all 5 tables if they don't already
      exist (samples, labo_bridge_results, pending_params, mappings,
      machine_config) - exact same structure as the current dev database.
-  2. Seeds labo_bridge.mappings from mappings.py's MAPS dict - this is what
-     makes the curated code->param matches visible/queryable directly in
-     the database (pgAdmin, a coworker looking things up, disaster
-     recovery) instead of only living in this Python file. mappings.py
-     stays the actual source of truth the running app reads from -
-     seeding this table does NOT change matching behavior, it only makes
-     the same information durable/visible in the DB too.
+  2. Ensures labo_bridge.mappings / machine_tests. The DATABASE is the
+     mapping source of truth (labo_bridge/mapping_store.py). mappings.py is
+     copied in only once per database, for codes the DB has never had;
+     re-running never overwrites or brings back API/admin changes.
   3. Seeds labo_bridge.machine_config with each machine's display settings
      (label, kind, protocol, port, color, photo, machine_id) - a snapshot
      of the current dev database's values as of 2026-07-21. Edit the
@@ -346,35 +343,13 @@ def create_schema(conn):
 
 
 def seed_mappings(conn):
-    # Each code maps to a LIST of targets (mappings.py) - almost always one,
-    # sometimes more (matcher.match_all()). One row per target here; the
-    # ON CONFLICT key matches labo_bridge.mappings' widened unique
-    # constraint (machine, test_code, param_id, service_tarification_id),
-    # not just (machine, test_code) - the old key could only ever hold one
-    # target per code.
-    count = 0
-    with conn.cursor() as cur:
-        for machine, machine_map in mappings_module.MAPS.items():
-            for test_code, targets in machine_map.items():
-                for param_id, st_id, st_name, abbrev, name in targets:
-                    cur.execute(
-                        """
-                        INSERT INTO labo_bridge.mappings
-                            (machine, test_code, param_id, service_tarification_id,
-                             service_tarification_name, abbrev, name)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s)
-                        ON CONFLICT (machine, test_code, param_id, service_tarification_id)
-                        DO UPDATE SET
-                            service_tarification_name = EXCLUDED.service_tarification_name,
-                            abbrev = EXCLUDED.abbrev,
-                            name = EXCLUDED.name,
-                            updated_at = now()
-                        """,
-                        (machine, test_code, param_id, st_id, st_name, abbrev, name),
-                    )
-                    count += 1
-    print(f"[deploy_seed] labo_bridge.mappings seeded from mappings.py ({count} target(s) across "
-          f"{len(mappings_module.MAPS)} machines)")
+    # The database is the source of truth for mappings (mapping_store.py).
+    # This creates labo_bridge.mappings/machine_tests if missing and, ONCE per
+    # database (schema_migrations marker), adds mappings.py codes it has never
+    # had. Re-running never overwrites or resurrects API/admin changes.
+    from labo_bridge import mapping_store
+    mapping_store.PostgresBackend().ensure_schema(conn)
+    print("[deploy_seed] labo_bridge.mappings ready (database is the source of truth)")
 
 
 def clear_stale_pending(conn):
@@ -395,7 +370,9 @@ def clear_stale_pending(conn):
     with conn.cursor() as cur:
         cur.execute("SELECT machine, test_code FROM labo_bridge.pending_params")
         pending = cur.fetchall()
-        stale = [(m, c) for m, c in pending if c in mappings_module.MAPS.get(m, {})]
+        from labo_bridge import mapping_store
+        db_maps = mapping_store.get_maps()
+        stale = [(m, c) for m, c in pending if c in db_maps.get(m, {})]
         for machine, test_code in stale:
             cur.execute(
                 "DELETE FROM labo_bridge.pending_params WHERE machine = %s AND test_code = %s",

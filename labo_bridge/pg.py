@@ -14,20 +14,17 @@ gets a proper API later to reconcile with real appointments/exams):
                                    log - a code that's been seen 50 times still
                                    has exactly one row here (seen_count=50,
                                    example_value updated to the latest). Once a
-                                   human maps the code in mappings.py, it's
+                                   mapping is saved for the code, it's
                                    gone from here for good - every future
                                    result for that code goes straight to
                                    labo_bridge_results instead.
-  labo_bridge.mappings          - a READ-ONLY MIRROR of mappings.py's MAPS
-                                   dict, kept in sync by mappings_editor.py
-                                   every time a mapping is added/edited/
-                                   deleted. mappings.py is still the actual
-                                   source of truth matcher.py reads from -
-                                   this table exists purely so the curated
-                                   mappings are visible/queryable in pgAdmin
-                                   like everything else. Never write here
-                                   directly; always go through
-                                   mappings_editor.py so both stay in sync.
+  labo_bridge.mappings          - THE source of truth for analyzer code ->
+                                   clinic target mappings (see
+                                   mapping_store.py, which reads and writes
+                                   it). mappings.py is only the one-time seed
+                                   and the fallback while Postgres is down.
+  labo_bridge.machine_tests     - order-side analyzer codes (e.g. Selectra
+                                   "HDL BIOLABO" -> "hdlb"), mapping_store.py.
   labo_bridge.machine_config    - per-machine display/API settings (label,
                                    kind, protocol, port, color, photo,
                                    machine_id). This IS the source of truth
@@ -408,66 +405,6 @@ def clear_pending_param(machine, code):
         return True
     except Exception as e:
         print(f"[pg] WARNING: failed to clear pending param {machine}/{code}: {e}")
-        return False
-
-
-def sync_mapping(machine, code, targets):
-    """
-    Mirror one mappings.py entry into labo_bridge.mappings - called by
-    mappings_editor.py right after it writes the same entry into the source
-    file, so the two never drift apart. mappings.py stays authoritative
-    (matcher.py reads it directly); this table exists only so mappings are
-    visible/queryable in pgAdmin. Silently no-ops if PG is unreachable - the
-    file write already succeeded, and this is a convenience mirror, not the
-    source of truth, so it shouldn't block or fail the actual edit.
-
-    `targets` is a list of (param_id, service_tarification_id,
-    service_tarification_name, abbrev, name) tuples - one code can map to
-    more than one clinic target (matcher.match_all()). Deletes every
-    existing row for this (machine, code) first, then inserts the full
-    list fresh - upsert_entry() always replaces a code's ENTIRE target list
-    (not append-only), so the mirror does the same rather than trying to
-    diff old vs. new targets.
-    """
-    conn = _get_conn()
-    if conn is None:
-        return False
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM labo_bridge.mappings WHERE machine = %s AND test_code = %s",
-                (machine, code),
-            )
-            for param_id, st_id, st_name, abbrev, name in targets:
-                cur.execute(
-                    """
-                    INSERT INTO labo_bridge.mappings
-                        (machine, test_code, param_id, service_tarification_id,
-                         service_tarification_name, abbrev, name)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s)
-                    """,
-                    (machine, code, param_id, st_id, st_name, abbrev, name),
-                )
-        return True
-    except Exception as e:
-        print(f"[pg] WARNING: failed to sync mapping {machine}/{code} to labo_bridge.mappings: {e}")
-        return False
-
-
-def delete_mapping_sync(machine, code):
-    """Remove one entry from labo_bridge.mappings - mirrors mappings_editor.delete_entry()."""
-    conn = _get_conn()
-    if conn is None:
-        return False
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM labo_bridge.mappings WHERE machine = %s AND test_code = %s",
-                (machine, code),
-            )
-        return True
-    except Exception as e:
-        print(f"[pg] WARNING: failed to delete mapping {machine}/{code} from labo_bridge.mappings: {e}")
         return False
 
 

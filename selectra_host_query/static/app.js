@@ -465,6 +465,79 @@ async function resetOutboundFields() {
   await loadEvents();
 }
 
+function renderSelectraTests(tests) {
+  const list = $("#selectraTestList");
+  if (!tests.length) {
+    list.innerHTML = '<p class="alias-empty">No registered tests yet.</p>';
+    return;
+  }
+  list.innerHTML = tests.map((item) => {
+    const target = item.targets[0];
+    const filed = target
+      ? `exam ${escapeHtml(target.service_tarification_id)} ${escapeHtml(target.service_tarification_name)}`
+      : "results stay pending";
+    const preferred = item.preferred_for_orders ? " · preferred" : "";
+    return `<span class="alias-chip">${escapeHtml(item.code)} <span class="alias-target">${escapeHtml(item.machine_code)} → ${filed}${preferred}</span><button type="button" data-remove-selectra-test="${escapeHtml(item.code)}" aria-label="Remove ${escapeHtml(item.code)}">×</button></span>`;
+  }).join("");
+  list.querySelectorAll("[data-remove-selectra-test]").forEach((button) => {
+    button.addEventListener("click", () => removeSelectraTest(button.dataset.removeSelectraTest).catch((error) => toast(error.message)));
+  });
+}
+
+async function loadSelectraTests() {
+  const result = await api("/api/selectra/tests");
+  renderSelectraTests(result.registered);
+}
+
+async function addSelectraTest(event) {
+  event.preventDefault();
+  const alert = $("#selectraTestFormAlert");
+  alert.hidden = true;
+  const name = $("#stName").value.trim();
+  const code = $("#stCode").value.trim();
+  const serviceId = $("#stServiceId").value.trim();
+  const serviceName = $("#stServiceName").value.trim();
+  const paramId = $("#stParamId").value.trim();
+  if (!name || !code) {
+    alert.textContent = "Enter the test name and its Nom abrégé.";
+    alert.hidden = false;
+    return;
+  }
+  const body = { name, code, preferred_for_orders: $("#stPreferred").checked };
+  if (serviceId || serviceName || paramId) {
+    body.clinic_target = {
+      service_tarification_id: serviceId,
+      service_tarification_name: serviceName,
+      name: serviceName,
+      param_id: paramId || null,
+    };
+  }
+  const button = $("#addSelectraTestButton");
+  button.disabled = true;
+  try {
+    await api("/api/selectra/tests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    $("#selectraTestForm").reset();
+    toast(`${name} (${code}) registered.`);
+    await Promise.all([loadSelectraTests(), loadAliases(), loadEvents()]);
+  } catch (error) {
+    alert.textContent = error.message;
+    alert.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeSelectraTest(name) {
+  if (!confirm(`Stop ordering ${name}? Its result mapping is kept.`)) return;
+  await api(`/api/selectra/tests/${encodeURIComponent(name)}`, { method: "DELETE" });
+  toast(`Removed ${name}.`);
+  await Promise.all([loadSelectraTests(), loadAliases(), loadEvents()]);
+}
+
 function renderAliases(aliases) {
   const list = $("#aliasList");
   if (!aliases.length) {
@@ -788,7 +861,7 @@ async function stageOrder(event) {
 async function initialize() {
   const assays = await api("/api/assays");
   $("#assaySuggestions").innerHTML = assays.assays.map((assay) => `<option value="${escapeHtml(assay)}"></option>`).join("");
-  await Promise.all([loadStatus(), loadCyanvision(), loadCyanTrials(), loadCyanvisionTests(), loadOrders(), loadEvents(), loadAliases()]);
+  await Promise.all([loadStatus(), loadCyanvision(), loadCyanTrials(), loadCyanvisionTests(), loadOrders(), loadEvents(), loadAliases(), loadSelectraTests()]);
   setInterval(() => loadStatus().catch(() => {}), 2500);
   setInterval(() => loadOrders().catch(() => {}), 2200);
   setInterval(() => loadEvents().catch(() => {}), 1200);
@@ -851,6 +924,7 @@ document.querySelectorAll("[data-outbound-field]").forEach((button) => {
 });
 $("#resetOutboundFields").addEventListener("click", () => resetOutboundFields().catch((error) => toast(error.message)));
 $("#aliasForm").addEventListener("submit", addAlias);
+$("#selectraTestForm").addEventListener("submit", addSelectraTest);
 $("#armingButton").addEventListener("click", () => toggleLiveResponses().catch((error) => toast(error.message)));
 $("#probeButton").addEventListener("click", () => toggleContinuousProbe().catch((error) => toast(error.message)));
 $("#cyanvisionForm").addEventListener("submit", stageCyanvision);

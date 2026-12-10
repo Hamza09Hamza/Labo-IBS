@@ -1,8 +1,9 @@
 """
 Match an incoming machine test code to a clinic labo_param.
 
-Deliberately conservative: ONLY the curated per-machine maps in mappings.py
-count as a match. Anything else returns method='none' and is staged as
+Deliberately conservative: ONLY the curated per-machine maps (stored in
+Postgres, see mapping_store.py; mappings.py is the seed/fallback) count as a
+match. Anything else returns method='none' and is staged as
 'pending' for a human. No fuzzy matching, no guessing on clinical data.
 
 Each mappings.py entry is a LIST of (param_id, service_tarification_id,
@@ -15,7 +16,7 @@ that decision can be made explicitly (by a human, or by clinic-side logic)
 rather than the bridge silently picking one.
 """
 
-from . import mappings
+from . import mapping_store
 
 
 def match_all(machine: str, test_code: str) -> list:
@@ -27,7 +28,7 @@ def match_all(machine: str, test_code: str) -> list:
     territory - caller should treat an empty list as unmatched/pending).
     """
     code = (test_code or "").strip()
-    machine_map = mappings.MAPS.get(machine, {})
+    machine_map = mapping_store.get_maps().get(machine, {})
     targets = machine_map.get(code)
     if not targets:
         return []

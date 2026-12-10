@@ -43,7 +43,8 @@ Code passing a simulated test proves our implementation behaves as designed. It 
 - `run_all.py`: normal process entry point; starts analyzer listeners and web interfaces.
 - `labo_bridge/server.py`: listener registry, transport sessions, decoding dispatch, ingestion, and query-service hooks.
 - `labo_bridge/decoders/`: machine-specific result decoding.
-- `labo_bridge/mappings.py`: curated analyzer-code mappings; runtime mapping source of truth.
+- `labo_bridge/mapping_store.py`: analyzer-code mappings, stored in Postgres (source of truth).
+- `labo_bridge/mappings.py`: original curated mappings; one-time seed and offline fallback only.
 - `labo_bridge/pg.py`: PostgreSQL persistence.
 - `selectra_host_query/`: shared order database, Selectra Host Query, port-5052 web/API application.
 - `cyanvision_worklist/`: CYANVision QRY/DSR worklist service.

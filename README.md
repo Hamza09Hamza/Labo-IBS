@@ -143,7 +143,7 @@ A new analyzer should receive a dedicated decoder when its real wire format diff
 
 ### Test-code mapping
 
-`labo_bridge/matcher.py` resolves normalized analyzer test codes against the curated maps in `labo_bridge/mappings.py`.
+`labo_bridge/matcher.py` resolves normalized analyzer test codes against the curated maps stored in Postgres (`labo_bridge/mapping_store.py`; `mappings.py` is the seed/fallback).
 
 A successful mapping can target either:
 
@@ -224,7 +224,8 @@ Labo-IBS/
     ├── server.py                      # listeners, sessions, ingestion and API batching
     ├── pg.py                          # PostgreSQL persistence
     ├── matcher.py                     # curated mapping lookup
-    ├── mappings.py                    # runtime mapping source of truth
+    ├── mapping_store.py               # mappings in Postgres (source of truth)
+    ├── mappings.py                    # seed + offline fallback
     ├── api_client.py                  # optional clinic API client
     ├── config.py                      # runtime feature switches
     ├── runtime_ports.py               # live listener port configuration

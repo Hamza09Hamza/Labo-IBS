@@ -129,6 +129,9 @@ class BenchStore:
                 ("ordering_physician", "TEXT NOT NULL DEFAULT ''"),
                 ("comment", "TEXT NOT NULL DEFAULT ''"),
                 ("validation_warnings_json", "TEXT NOT NULL DEFAULT '[]'"),
+                # 1 = tests_json holds analyzer codes sent verbatim
+                # (POST /api/v1/orders/selectra/codes), not names to translate.
+                ("raw_test_codes", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if column not in order_columns:
                     connection.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
@@ -173,6 +176,7 @@ class BenchStore:
             value.pop("validation_warnings_json", "[]") or "[]"
         )
         value["ready"] = bool(value.get("ready"))
+        value["raw_test_codes"] = bool(value.get("raw_test_codes"))
         return value
 
     def upsert_order(self, order: dict, source="manual", ready=False) -> dict:
@@ -185,8 +189,8 @@ class BenchStore:
                      sex, specimen_type, tests_json, status, source, ready,
                      external_order_id, outbound_specimen_type,
                      ordering_physician, comment, validation_warnings_json,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     raw_test_codes, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sample_id) DO UPDATE SET
                     patient_id=excluded.patient_id,
                     family_name=excluded.family_name,
@@ -203,6 +207,7 @@ class BenchStore:
                     ordering_physician=excluded.ordering_physician,
                     comment=excluded.comment,
                     validation_warnings_json=excluded.validation_warnings_json,
+                    raw_test_codes=excluded.raw_test_codes,
                     updated_at=excluded.updated_at,
                     last_error=NULL
                 """,
@@ -214,7 +219,7 @@ class BenchStore:
                     order.get("outbound_specimen_type", ""),
                     order.get("ordering_physician", ""), order.get("comment", ""),
                     json.dumps(order.get("validation_warnings", []), ensure_ascii=True),
-                    now, now,
+                    int(bool(order.get("raw_test_codes"))), now, now,
                 ),
             )
         direction = "api" if source == "api" else "local"
@@ -594,3 +599,4 @@ class BenchStore:
         with self._session() as connection:
             cursor = connection.execute("DELETE FROM test_aliases WHERE alias=?", (alias,))
         return cursor.rowcount > 0
+

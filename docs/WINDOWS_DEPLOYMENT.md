@@ -5,7 +5,7 @@
 The known Windows deployment uses:
 
 ```text
-C:\Users\administrator\Desktop\labo_bridge
+D:\labo_bridge
 ```
 
 NSSM service name:
@@ -17,9 +17,9 @@ LaboBridge
 Known NSSM configuration:
 
 ```text
-Application:   C:\Users\administrator\Desktop\labo_bridge\.venv\Scripts\python.exe
-AppDirectory: C:\Users\administrator\Desktop\labo_bridge
-AppParameters:C:\Users\administrator\Desktop\labo_bridge\run_all.py
+Application:   D:\labo_bridge\.venv\Scripts\python.exe
+AppDirectory: D:\labo_bridge
+AppParameters:D:\labo_bridge\run_all.py
 ```
 
 `run_all.py` is therefore the production entry point. Do not separately launch another copy while NSSM is running; duplicate processes will compete for ports 5050, 5052, and 6001–6006.
@@ -29,7 +29,7 @@ AppParameters:C:\Users\administrator\Desktop\labo_bridge\run_all.py
 From PowerShell:
 
 ```powershell
-cd C:\Users\administrator\Desktop\labo_bridge
+cd D:\labo_bridge
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -43,7 +43,7 @@ Configure PostgreSQL and firewall rules before starting analyzers. Do not run `d
 Use a fast-forward update when the Windows checkout has no intended local commits:
 
 ```powershell
-cd C:\Users\administrator\Desktop\labo_bridge
+cd D:\labo_bridge
 C:\nssm\win64\nssm.exe stop LaboBridge
 git status --short
 git fetch origin

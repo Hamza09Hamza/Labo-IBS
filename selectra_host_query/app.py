@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from labo_bridge import mappings as bridge_mappings, pg
+from labo_bridge import mapping_store, pg
 from cyanvision_worklist.programs import CRE_DSP8_TRIAL_SEQUENCE, WORKLIST_PROGRAM_IDS
 
 from .protocol import KNOWN_SHORT_CODES, build_order_records, test_abbreviation
@@ -64,14 +64,27 @@ def _custom_aliases():
     return {row["alias"]: row["target_code"] for row in store.list_test_aliases()}
 
 
+def _registered_tests():
+    """Selectra tests added after KNOWN_SHORT_CODES: {name: Nom abrégé}."""
+    return {
+        name: test["machine_code"]
+        for name, test in mapping_store.get_machine_tests("selectra").items()
+        if test["machine_code"]
+    }
+
+
 def _test_abbreviation(value):
-    return test_abbreviation(value, extra_aliases=_custom_aliases())
+    return test_abbreviation(
+        value, extra_aliases=_custom_aliases(), registered_tests=_registered_tests(),
+    )
 
 
 def _canonical_target_codes():
     """Unique wire codes an alias is allowed to point at, grouped by label."""
     by_code = {}
     for label, code in KNOWN_SHORT_CODES.items():
+        by_code.setdefault(code, label)
+    for label, code in _registered_tests().items():
         by_code.setdefault(code, label)
     return sorted(
         ({"code": code, "label": label} for code, label in by_code.items()),
@@ -188,7 +201,7 @@ def _resolve_machine_test(machine, requested):
         raise ValueError("each test must contain param_id and/or service_tarification_id")
 
     candidates = []
-    for method, targets in bridge_mappings.MAPS.get(machine, {}).items():
+    for method, targets in mapping_store.get_maps().get(machine, {}).items():
         for target_param, target_service, *_ in targets:
             if param_id is not None and target_param != param_id:
                 continue
@@ -213,7 +226,10 @@ def _resolve_machine_test(machine, requested):
         for candidate in candidates
     }
     if len(target_pairs) == 1:
-        preferred = PREFERRED_ORDER_METHODS.get(machine, {}).get(next(iter(target_pairs)))
+        target_pair = next(iter(target_pairs))
+        preferred = PREFERRED_ORDER_METHODS.get(machine, {}).get(target_pair)
+        if machine == "selectra" and not preferred:
+            preferred = _registered_preferred_method(target_pair, candidates)
         if preferred:
             candidates = [
                 candidate for candidate in candidates
@@ -232,6 +248,190 @@ def _resolve_machine_test(machine, requested):
             "Send both identifiers or correct the curated mapping."
         )
     return next(iter(by_wire_code.values()))
+
+
+def _registered_preferred_method(target_pair, candidates):
+    """A registered test flagged preferred_for_orders wins an ambiguous target.
+
+    Example: "Cholesterol HDL" (HDL) and a newly created "HDL BIOLABO" (hdlb)
+    can both map to clinic exam 374. Orders for 374 must pick exactly one.
+    """
+    names = {candidate["machine_test"] for candidate in candidates}
+    preferred = [
+        name for name, test in mapping_store.get_machine_tests("selectra").items()
+        if test["preferred_for_orders"] and name in names
+    ]
+    return preferred[0] if len(preferred) == 1 else None
+
+
+# ASTM/LIS2-A delimiters (field |, repeat \, component ^, escape &) would
+# corrupt the order message if they appeared in a test name or code. This is
+# the one check even pass-through data cannot skip: the frame itself breaks.
+_ASTM_DELIMITERS = set("|\\^&")
+_MACHINE_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+class UnknownMachine(LookupError):
+    pass
+
+
+class MappingConflict(LookupError):
+    pass
+
+
+def _check_no_delimiters(label, value):
+    if any(ch in _ASTM_DELIMITERS for ch in value) or "\r" in value or "\n" in value:
+        raise ValueError(f"{label} must not contain | \\ ^ & or line breaks")
+    return value
+
+
+def _validate_machine(machine):
+    from labo_bridge import server as bridge_server
+    machine = str(machine or "").strip()
+    known = set(mapping_store.get_maps()) | set(bridge_server.MACHINES)
+    if not _MACHINE_KEY.match(machine) or machine not in known:
+        raise UnknownMachine(f"unknown machine {machine!r}; known: {', '.join(sorted(known))}")
+    return machine
+
+
+def _validate_test_code(value):
+    code = str(value or "").strip()
+    if not code:
+        raise ValueError("test code is required")
+    if len(code) > 120:
+        raise ValueError("test code must be 120 characters or fewer")
+    return _check_no_delimiters("test code", code)
+
+
+def _validate_target(value, index):
+    if not isinstance(value, dict):
+        raise ValueError(f"targets[{index}] must be an object")
+    param_id = _optional_positive_id(f"targets[{index}].param_id", value.get("param_id"))
+    service_id = _optional_positive_id(
+        f"targets[{index}].service_tarification_id", value.get("service_tarification_id"),
+    )
+    if param_id is None and service_id is None:
+        raise ValueError(f"targets[{index}] needs param_id and/or service_tarification_id")
+    st_name = str(value.get("service_tarification_name") or "").strip()[:200]
+    return {
+        "param_id": param_id,
+        "service_tarification_id": service_id,
+        "service_tarification_name": st_name,
+        "abbrev": str(value.get("abbrev") or "").strip()[:60],
+        "name": str(value.get("name") or st_name).strip()[:200],
+    }
+
+
+def _validate_machine_code(machine, code, machine_code):
+    machine_code = str(machine_code or "").strip()
+    if not machine_code:
+        raise ValueError("machine_code must not be empty (use null to remove it)")
+    _check_no_delimiters("machine_code", machine_code)
+    if machine == "selectra":
+        if len(machine_code) > 4 or not machine_code.isascii():
+            raise ValueError(
+                "Selectra machine_code is the 'Nom abrégé': 1 to 4 ASCII characters, case-sensitive"
+            )
+        if code in KNOWN_SHORT_CODES:
+            raise MappingConflict(
+                f"{code!r} is a confirmed built-in Selectra test ({KNOWN_SHORT_CODES[code]!r}); "
+                "its order code cannot be changed"
+            )
+        if machine_code in set(KNOWN_SHORT_CODES.values()):
+            raise MappingConflict(f"code {machine_code!r} already belongs to a built-in Selectra test")
+        if code in _custom_aliases():
+            raise MappingConflict(f"{code!r} is already an alias; remove the alias first")
+    for other, test in mapping_store.get_machine_tests(machine).items():
+        if test["machine_code"] == machine_code and other != code:
+            raise MappingConflict(f"machine_code {machine_code!r} is already used by {other!r}")
+    return machine_code
+
+
+def _mapping_view(machine, code):
+    targets = mapping_store.get_maps().get(machine, {}).get(code, [])
+    test = mapping_store.get_machine_tests(machine).get(code)
+    builtin_code = KNOWN_SHORT_CODES.get(code) if machine == "selectra" else None
+    if not targets and not test and not builtin_code:
+        return None
+    return {
+        "machine": machine,
+        "code": code,
+        "targets": [
+            {"param_id": t[0], "service_tarification_id": t[1],
+             "service_tarification_name": t[2], "abbrev": t[3], "name": t[4]}
+            for t in targets
+        ],
+        "machine_code": test["machine_code"] if test else builtin_code,
+        "machine_code_builtin": bool(builtin_code) and not test,
+        "preferred_for_orders": bool(test and test["preferred_for_orders"]),
+        "source": test["source"] if test else None,
+    }
+
+
+def _list_mapping_views(machine):
+    codes = set(mapping_store.get_maps().get(machine, {}))
+    codes |= set(mapping_store.get_machine_tests(machine))
+    if machine == "selectra":
+        codes |= set(KNOWN_SHORT_CODES)
+    views = (_mapping_view(machine, code) for code in sorted(codes, key=str.casefold))
+    return [view for view in views if view]
+
+
+def _save_mapping(store, machine, code, body, source, partial):
+    """Create or update one mapping from an API body.
+
+    body keys (all optional on PATCH, PUT replaces what it names):
+      targets: [{param_id, service_tarification_id, service_tarification_name,
+                 abbrev, name}]   where results for this code are filed
+      machine_code: str | null    code sent to the analyzer in orders
+      preferred_for_orders: bool  pick this code when an exam has several
+    """
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
+    machine = _validate_machine(machine)
+    code = _validate_test_code(code)
+    existing = _mapping_view(machine, code)
+
+    targets = None
+    if "targets" in body:
+        if not isinstance(body["targets"], list):
+            raise ValueError("targets must be a list")
+        targets = [_validate_target(t, i) for i, t in enumerate(body["targets"])]
+    elif not partial:
+        targets = []
+
+    machine_test = None
+    if "machine_code" in body or "preferred_for_orders" in body:
+        if "machine_code" in body:
+            raw_code = body["machine_code"]
+        else:
+            raw_code = existing["machine_code"] if existing and not existing["machine_code_builtin"] else None
+        if raw_code is None:
+            machine_test = {"machine_code": None}
+        else:
+            machine_test = {
+                "machine_code": _validate_machine_code(machine, code, raw_code),
+                "preferred_for_orders": body.get(
+                    "preferred_for_orders",
+                    bool(existing and existing["preferred_for_orders"]),
+                ) is True,
+            }
+    elif not partial and existing and existing["source"] is not None:
+        machine_test = {"machine_code": None}
+
+    if targets is None and machine_test is None:
+        raise ValueError("nothing to change: send targets and/or machine_code")
+
+    mapping_store.save(machine, code, targets=targets, machine_test=machine_test, source=source)
+    saved = _mapping_view(machine, code)
+    if store:
+        store.add_event(
+            "api" if source == "api" else "local", "mapping_saved", None,
+            f"{machine} mapping {code!r} saved via {source}: "
+            f"order code {saved['machine_code'] if saved else None!r}, "
+            f"{len(saved['targets']) if saved else 0} clinic target(s)",
+        )
+    return saved
 
 
 class SelectraTestsRejected(ValueError):
@@ -286,8 +486,52 @@ def _resolve_selectra_tests(values):
     return resolved, rejected
 
 
-def _validated_selectra_api_order(body):
-    resolved_tests, rejected_tests = _resolve_selectra_tests(body.get("tests"))
+def _resolve_passthrough_tests(values):
+    """Pass-through: never refuse a code because the bridge doesn't know it.
+
+    Known names (built-in, registered, alias) are still translated to their
+    Selectra code, so "HDL BIOLABO" and "hdlb" both send hdlb. Anything else
+    is sent to the analyzer exactly as received and the Selectra decides.
+    The only refusal is a value that would break the ASTM message itself.
+    """
+    if not isinstance(values, list) or not values:
+        raise ValueError("tests must be a non-empty JSON array of codes")
+    resolved, rejected, seen = [], [], set()
+    for index, value in enumerate(values):
+        raw = value.get("code") if isinstance(value, dict) else value
+        try:
+            if not isinstance(raw, (str, int)) or isinstance(raw, bool):
+                raise ValueError("each test must be a code string (or {\"code\": ...})")
+            code = _check_no_delimiters("test code", str(raw).strip())
+            if not code:
+                raise ValueError("test code is empty")
+            if not code.isascii():
+                raise ValueError("test code must be ASCII")
+            try:
+                wire = _test_abbreviation(code)
+                recognized = True
+            except ValueError:
+                wire, recognized = code, False
+            if wire in seen:
+                continue
+            if len(resolved) >= 40:
+                raise ValueError("no more than 40 Selectra tests can be staged")
+            seen.add(wire)
+            resolved.append({
+                "machine_test": wire, "machine_code": wire, "requested": code,
+                "recognized": recognized, "param_id": None, "service_tarification_id": None,
+            })
+        except ValueError as exc:
+            rejected.append(_rejected_selectra_test(index, value, exc))
+    if not resolved:
+        detail = rejected[0]["reason"] if rejected else "no test codes were supplied"
+        raise SelectraTestsRejected(f"no usable test code; order was not staged: {detail}", rejected)
+    return resolved, rejected
+
+
+def _validated_selectra_api_order(body, resolve_tests=None):
+    resolve_tests = resolve_tests or _resolve_selectra_tests
+    resolved_tests, rejected_tests = resolve_tests(body.get("tests"))
     tests = [item["machine_test"] for item in resolved_tests]
     birth_date = str(body.get("birth_date") or "").strip()
     try:
@@ -396,7 +640,7 @@ def _cyanvision_test_options():
         }
         for code, program_id in WORKLIST_PROGRAM_IDS.items()
     }
-    for code, targets in bridge_mappings.MAPS.get("cyanvision", {}).items():
+    for code, targets in mapping_store.get_maps().get("cyanvision", {}).items():
         if code not in choices:
             continue
         primary = targets[0]
@@ -466,7 +710,7 @@ def create_app(store, service, cyanvision_service=None, order_api_token=None):
 
     @app.before_request
     def protect_order_api():
-        if not request.path.startswith("/api/v1/orders/"):
+        if not request.path.startswith("/api/v1/"):
             return None
         if not configured_order_api_token:
             return jsonify({
@@ -775,6 +1019,46 @@ def create_app(store, service, cyanvision_service=None, order_api_token=None):
             })
         return jsonify(response), 201
 
+    @app.post("/api/v1/orders/selectra/codes")
+    def api_stage_selectra_passthrough_order():
+        """Same order body as POST /api/v1/orders/selectra, but tests are
+        analyzer codes passed through to the Selectra without the bridge's
+        mapping check. Both endpoints stay available side by side."""
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "request body must be a JSON object"}), 400
+        try:
+            order, resolved_tests, rejected_tests = _validated_selectra_api_order(
+                body, resolve_tests=_resolve_passthrough_tests,
+            )
+        except SelectraTestsRejected as exc:
+            return jsonify({"error": str(exc), "rejected_tests": exc.rejected_tests}), 400
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        order["raw_test_codes"] = True
+        order["validation_warnings"] = rejected_tests
+        saved = store.upsert_order(order, source="api", ready=store.selectra_auto_arm_enabled())
+        unknown = [t["machine_code"] for t in resolved_tests if not t["recognized"]]
+        if unknown:
+            store.add_event(
+                "api", "passthrough_unknown_codes", saved["sample_id"],
+                f"Sending code(s) the bridge does not know, as received: {', '.join(unknown)}",
+            )
+        response = {
+            "ok": True,
+            "analyzer": "selectra",
+            "sample_id": saved["sample_id"],
+            "state": "armed" if saved["ready"] else "staged",
+            "tests": [
+                {"requested": t["requested"], "sent_code": t["machine_code"],
+                 "known_to_bridge": t["recognized"]}
+                for t in resolved_tests
+            ],
+        }
+        if rejected_tests:
+            response["rejected_tests"] = rejected_tests
+        return jsonify(response), 201
+
     @app.post("/api/selectra/auto-arm")
     def set_selectra_auto_arm():
         body = request.get_json(silent=True) or {}
@@ -824,6 +1108,119 @@ def create_app(store, service, cyanvision_service=None, order_api_token=None):
             f"Selectra API outbound field {field} {'enabled' if enabled else 'disabled'}",
         )
         return jsonify({"ok": True, "fields": fields})
+
+    # ------------------------------------------------------------------
+    # Mappings API (X-API-TOKEN). The database is the source of truth.
+    # ------------------------------------------------------------------
+    def _mapping_error(exc):
+        if isinstance(exc, UnknownMachine):
+            return jsonify({"error": str(exc)}), 404
+        if isinstance(exc, MappingConflict):
+            return jsonify({"error": str(exc)}), 409
+        if isinstance(exc, mapping_store.MappingStoreUnavailable):
+            return jsonify({"error": str(exc)}), 503
+        return jsonify({"error": str(exc)}), 400
+
+    def _mapping_write(machine, code, body, source, partial, must_not_exist=False):
+        try:
+            if must_not_exist and _mapping_view(_validate_machine(machine), _validate_test_code(code)):
+                raise MappingConflict(f"{machine} mapping {code!r} already exists; use PUT or PATCH")
+            saved = _save_mapping(store, machine, code, body, source, partial)
+        except (ValueError, LookupError, mapping_store.MappingStoreUnavailable) as exc:
+            return _mapping_error(exc)
+        return jsonify({"ok": True, "mapping": saved}), 201 if must_not_exist else 200
+
+    @app.get("/api/v1/mappings")
+    def api_list_all_mappings():
+        machine = request.args.get("machine")
+        try:
+            machines = [_validate_machine(machine)] if machine else sorted(
+                set(mapping_store.get_maps()) | {"selectra"}
+            )
+        except LookupError as exc:
+            return _mapping_error(exc)
+        return jsonify({
+            "source": mapping_store.origin(),
+            "mappings": {m: _list_mapping_views(m) for m in machines},
+        })
+
+    @app.get("/api/v1/mappings/<machine>")
+    def api_list_machine_mappings(machine):
+        try:
+            machine = _validate_machine(machine)
+        except LookupError as exc:
+            return _mapping_error(exc)
+        return jsonify({"source": mapping_store.origin(), "machine": machine,
+                        "mappings": _list_mapping_views(machine)})
+
+    @app.post("/api/v1/mappings/<machine>")
+    def api_create_mapping(machine):
+        body = request.get_json(silent=True)
+        code = body.get("code") if isinstance(body, dict) else None
+        return _mapping_write(machine, code, body, "api", partial=True, must_not_exist=True)
+
+    @app.get("/api/v1/mappings/<machine>/<path:code>")
+    def api_get_mapping(machine, code):
+        try:
+            view = _mapping_view(_validate_machine(machine), code)
+        except LookupError as exc:
+            return _mapping_error(exc)
+        if not view:
+            return jsonify({"error": f"no {machine} mapping for {code!r}"}), 404
+        return jsonify({"mapping": view})
+
+    @app.put("/api/v1/mappings/<machine>/<path:code>")
+    def api_put_mapping(machine, code):
+        return _mapping_write(machine, code, request.get_json(silent=True), "api", partial=False)
+
+    @app.patch("/api/v1/mappings/<machine>/<path:code>")
+    def api_patch_mapping(machine, code):
+        return _mapping_write(machine, code, request.get_json(silent=True), "api", partial=True)
+
+    @app.delete("/api/v1/mappings/<machine>/<path:code>")
+    def api_delete_mapping(machine, code):
+        try:
+            machine = _validate_machine(machine)
+            found = mapping_store.delete(machine, code)
+        except (LookupError, mapping_store.MappingStoreUnavailable) as exc:
+            return _mapping_error(exc)
+        if not found:
+            return jsonify({"error": f"no {machine} mapping for {code!r}"}), 404
+        store.add_event("api", "mapping_deleted", None, f"{machine} mapping {code!r} deleted via api")
+        return jsonify({"ok": True})
+
+    # Local dashboard panel for new Selectra tests (same trust level as the
+    # alias panel, no token). Same storage as the API above.
+    @app.get("/api/selectra/tests")
+    def list_selectra_tests():
+        registered = set(mapping_store.get_machine_tests("selectra"))
+        return jsonify({
+            "source": mapping_store.origin(),
+            "registered": [
+                view for view in _list_mapping_views("selectra") if view["code"] in registered
+            ],
+        })
+
+    @app.post("/api/selectra/tests")
+    def add_selectra_test():
+        body = request.get_json(silent=True) or {}
+        payload = {
+            "machine_code": body.get("code"),
+            "preferred_for_orders": body.get("preferred_for_orders") is True,
+        }
+        if body.get("clinic_target"):
+            payload["targets"] = [body["clinic_target"]]
+        return _mapping_write("selectra", body.get("name"), payload, "dashboard", partial=True)
+
+    @app.delete("/api/selectra/tests/<path:name>")
+    def delete_selectra_test(name):
+        try:
+            mapping_store.save("selectra", name, machine_test={"machine_code": None}, source="dashboard")
+        except mapping_store.MappingStoreUnavailable as exc:
+            return _mapping_error(exc)
+        store.add_event("local", "selectra_test_removed", None,
+                        f"Selectra order code for {name!r} removed (result mapping kept)")
+        return jsonify({"ok": True})
 
     @app.get("/api/selectra/aliases")
     def list_selectra_aliases():
@@ -1040,7 +1437,9 @@ def create_app(store, service, cyanvision_service=None, order_api_token=None):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         saved = store.upsert_order(order)
-        preview = build_order_records(saved, extra_aliases=_custom_aliases())
+        preview = build_order_records(
+            saved, extra_aliases=_custom_aliases(), registered_tests=_registered_tests(),
+        )
         return jsonify({"ok": True, "order": saved, "response_preview": preview}), 201
 
     @app.post("/api/simulate-query")

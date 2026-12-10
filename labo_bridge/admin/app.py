@@ -29,7 +29,7 @@ logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)))
 
-from labo_bridge import mappings as mappings_module, server as server_module
+from labo_bridge import mapping_store, server as server_module
 from labo_bridge import runtime_ports, live_status, pg
 from labo_bridge.admin import mappings_editor as me
 from labo_bridge.admin import config_editor as ce
@@ -49,8 +49,8 @@ app = Flask(__name__, static_folder=None)
 
 
 def _reload_mappings():
-    """Re-import mappings.py after an edit so subsequent reads see the change."""
-    importlib.reload(mappings_module)
+    """Drop the cached mappings so the next read comes from the database."""
+    mapping_store.invalidate()
 
 
 def _pg():
@@ -266,7 +266,7 @@ def api_machines():
     out = []
     for machine, cfg in server_module.MACHINES.items():
         meta = all_meta.get(machine, {})
-        machine_map = mappings_module.MAPS.get(machine, {})
+        machine_map = mapping_store.get_maps().get(machine, {})
         live = live_status.get(machine)
         last_seen = last_seen_map.get(machine)
 
@@ -381,7 +381,9 @@ def api_ping_all_machines():
 
 @app.route("/api/machines/<machine>/mappings")
 def api_machine_mappings(machine):
-    machine_map = mappings_module.MAPS.get(machine)
+    machine_map = mapping_store.get_maps().get(machine)
+    if machine_map is None and machine in me.list_machines():
+        machine_map = {}
     if machine_map is None:
         return jsonify({"error": f"unknown machine {machine!r}"}), 404
 
@@ -468,7 +470,8 @@ def api_upsert_mapping(machine, code):
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    pg.clear_pending_param(machine, code)
+    except mapping_store.MappingStoreUnavailable as e:
+        return jsonify({"error": str(e)}), 503
     _reload_mappings()
     return jsonify({"ok": True})
 
@@ -480,6 +483,8 @@ def api_delete_mapping(machine, code):
         found = me.delete_entry(machine, code)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    except mapping_store.MappingStoreUnavailable as e:
+        return jsonify({"error": str(e)}), 503
     if not found:
         return jsonify({"error": f"{code!r} not found in {machine}'s map"}), 404
     _reload_mappings()

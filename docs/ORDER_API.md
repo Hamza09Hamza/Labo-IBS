@@ -98,3 +98,109 @@ If the clinic needs two test groups for one physical sample, combine them into o
 ## Full field rules
 
 The older root-level `ORDER_DOWNLOAD_API.md` contains additional compatibility notes and exact limits. When modifying the API, update this canonical overview and the detailed contract together until the older file is retired.
+
+
+## Mappings API
+
+Mappings live in Postgres. Every analyzer, every code, same token as orders
+(`X-API-TOKEN`).
+
+| Action | Request |
+| --- | --- |
+| Everything, all machines | `GET /api/v1/mappings` (optional `?machine=selectra`) |
+| One machine | `GET /api/v1/mappings/<machine>` |
+| One code | `GET /api/v1/mappings/<machine>/<code>` |
+| Create (409 if it exists) | `POST /api/v1/mappings/<machine>` with `"code"` in the body |
+| Create or replace | `PUT /api/v1/mappings/<machine>/<code>` |
+| Change only the fields sent | `PATCH /api/v1/mappings/<machine>/<code>` |
+| Delete | `DELETE /api/v1/mappings/<machine>/<code>` |
+
+`<code>` is what the analyzer sends in results (Selectra: the test **Nom**,
+e.g. `HDL BIOLABO`; URL-encode spaces as `%20`).
+
+Body:
+
+```json
+{
+  "machine_code": "hdlb",
+  "preferred_for_orders": true,
+  "targets": [
+    {
+      "service_tarification_id": 374,
+      "service_tarification_name": "Cholestérol HDL",
+      "param_id": null,
+      "abbrev": "HDL",
+      "name": "Cholestérol HDL"
+    }
+  ]
+}
+```
+
+- `targets`: where results for this code are filed. Each needs
+  `service_tarification_id` and/or `param_id`. `[]` = results stay pending.
+- `machine_code`: what is sent to the analyzer in orders. Selectra: the
+  **Nom abrégé**, 1–4 ASCII characters, case-sensitive. `null` removes it.
+- `preferred_for_orders`: when two codes file to the same exam (e.g.
+  `Cholesterol HDL` and `HDL BIOLABO` → 374), an order for that exam ID uses
+  this one.
+- `PUT` replaces the whole entry (omitted `targets` become `[]`); `PATCH`
+  keeps anything not sent.
+
+Response (`GET` one code; list endpoints return arrays of the same object):
+
+```json
+{
+  "mapping": {
+    "machine": "selectra",
+    "code": "HDL BIOLABO",
+    "machine_code": "hdlb",
+    "machine_code_builtin": false,
+    "preferred_for_orders": true,
+    "source": "api",
+    "targets": [{"param_id": null, "service_tarification_id": 374,
+                 "service_tarification_name": "Cholestérol HDL",
+                 "abbrev": "HDL", "name": "Cholestérol HDL"}]
+  }
+}
+```
+
+Errors: `400` invalid value, `404` unknown machine or code, `409` conflict
+(built-in Selectra name/code from `KNOWN_SHORT_CODES`, or `machine_code`
+already used by another code), `503` Postgres unreachable (nothing saved).
+List responses include `"source"`: `database`, or `mappings.py fallback` /
+`stale database copy` while Postgres is down.
+
+A saved mapping takes effect for results and orders within 10 seconds, with
+no restart, and clears that code from `pending_params`. The local
+host-query dashboard has a **New Selectra tests** panel using the same
+storage.
+
+## Pass-through Selectra orders
+
+`POST /api/v1/orders/selectra/codes` takes the same body as
+`POST /api/v1/orders/selectra`, but `tests` is a list of analyzer codes that
+are **sent to the Selectra as received**. Both endpoints stay available; the
+sending system chooses which one to use.
+
+```json
+{"sample_id": "2612032003", "patient_id": "P1", "family_name": "BOUDJEMAA",
+ "given_name": "SMAIN", "birth_date": "1969-03-06", "sex": "M",
+ "tests": ["hdlb", "Creatinine", "ZZZ9"]}
+```
+
+```json
+{"ok": true, "analyzer": "selectra", "sample_id": "2612032003", "state": "staged",
+ "tests": [
+   {"requested": "hdlb", "sent_code": "hdlb", "known_to_bridge": false},
+   {"requested": "Creatinine", "sent_code": "Crea", "known_to_bridge": true},
+   {"requested": "ZZZ9", "sent_code": "ZZZ9", "known_to_bridge": false}]}
+```
+
+- Known names are still translated (`Creatinine` → `Crea`); anything else
+  goes out unchanged, and the Selectra decides whether it knows it.
+- The only codes refused are those containing `|` `\` `^` `&`, line breaks or
+  non-ASCII characters, because they would break the ASTM message. Those come
+  back in `rejected_tests`; the rest of the order is still staged.
+- Arming, auto-arm and outbound-field rules are the same as the standard
+  endpoint. Unknown codes sent are logged as `passthrough_unknown_codes`.
+- Results for codes with no mapping go to `pending_params` as usual.
