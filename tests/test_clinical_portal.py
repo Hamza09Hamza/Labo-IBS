@@ -1,3 +1,4 @@
+import _isolated_mappings  # noqa: F401  (must stay first)
 import json
 import os
 import tempfile

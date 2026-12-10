@@ -1,3 +1,4 @@
+import _isolated_mappings  # noqa: F401  (must stay first)
 """Mappings stored in the database, the mappings API, and pass-through orders.
 
 Real case (2026-12-10): the lab created "HDL BIOLABO" (Nom abrégé "hdlb") on
