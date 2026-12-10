@@ -26,11 +26,16 @@ def add_machine_map(machine: str) -> None:
     return None
 
 
-def upsert_entry(machine: str, code: str, targets: list, source: str = "admin") -> None:
-    """Replace one code's full target list (at least one target)."""
+def upsert_entry(machine: str, code: str, targets: list, source: str = "admin",
+                 machine_test: dict | None = None) -> None:
+    """Replace one code's full target list (at least one target).
+
+    machine_test: {machine_code, preferred_for_orders} for the order side
+    ({machine_code: None} removes it), or None to leave it untouched.
+    """
     if not targets:
         raise ValueError("at least one target is required")
-    mapping_store.save(machine, code, targets=targets, source=source)
+    mapping_store.save(machine, code, targets=targets, machine_test=machine_test, source=source)
 
 
 def delete_entry(machine: str, code: str) -> bool:

@@ -400,6 +400,7 @@ def api_machine_mappings(machine):
         )
         recent_by_code = {r["test_code"]: r for r in rows}
 
+    order_codes = _order_codes(machine)
     entries = []
     for code, targets in machine_map.items():
         # Each code maps to a LIST of targets (mappings.py) - almost always
@@ -426,13 +427,66 @@ def api_machine_mappings(machine):
             "last_value": recent["result_value"] if recent else None,
             "last_unit": recent["unit"] if recent else None,
             "last_seen": recent["received_at"].isoformat() if recent else None,
+            **order_codes.get(code, _NO_ORDER_CODE),
         })
     entries.sort(key=lambda r: r["code"])
     return jsonify({
         "machine": machine,
         "editable": me.list_machines().get(machine, False),
+        "has_order_codes": machine == "selectra",
         "entries": entries,
     })
+
+
+_NO_ORDER_CODE = {"machine_code": None, "machine_code_builtin": False, "preferred_for_orders": False}
+
+
+def _order_codes(machine):
+    """{result code: Selectra order code fields}; empty for other machines."""
+    if machine != "selectra":
+        return {}
+    from selectra_host_query.protocol import KNOWN_SHORT_CODES
+    out = {
+        code: {"machine_code": short, "machine_code_builtin": True, "preferred_for_orders": False}
+        for code, short in KNOWN_SHORT_CODES.items()
+    }
+    for code, test in mapping_store.get_machine_tests(machine).items():
+        out[code] = {
+            "machine_code": test["machine_code"],
+            "machine_code_builtin": False,
+            "preferred_for_orders": bool(test.get("preferred_for_orders")),
+        }
+    return out
+
+
+def _requested_machine_test(machine, code, body):
+    """Order-side fields from the admin form, validated like the public API.
+
+    Returns None when the form did not send them (field left untouched).
+    """
+    if machine != "selectra" or "machine_code" not in body:
+        return None
+    from selectra_host_query.app import _validate_machine_code
+    from selectra_host_query.protocol import KNOWN_SHORT_CODES
+    machine_code = str(body.get("machine_code") or "").strip()
+    if code in KNOWN_SHORT_CODES:
+        # Built-in tests keep their confirmed code; only results are editable.
+        if machine_code and machine_code != KNOWN_SHORT_CODES[code]:
+            raise _AdminConflict(
+                f"{code!r} is a confirmed built-in Selectra test; its Nom abrégé stays "
+                f"{KNOWN_SHORT_CODES[code]!r}"
+            )
+        return None
+    if not machine_code:
+        return {"machine_code": None}
+    return {
+        "machine_code": _validate_machine_code(machine, code, machine_code),
+        "preferred_for_orders": bool(body.get("preferred_for_orders")),
+    }
+
+
+class _AdminConflict(Exception):
+    pass
 
 
 @app.route("/api/machines/<machine>/mappings/<path:code>", methods=["PUT"])
@@ -455,6 +509,12 @@ def api_upsert_mapping(machine, code):
     if not targets:
         return jsonify({"error": "at least one target (param or exam) is required"}), 400
     try:
+        machine_test = _requested_machine_test(machine, code, body)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except (LookupError, _AdminConflict) as e:
+        return jsonify({"error": str(e).strip("'\"")}), 409
+    try:
         me.upsert_entry(
             machine, code,
             targets=[
@@ -467,6 +527,7 @@ def api_upsert_mapping(machine, code):
                 }
                 for t in targets
             ],
+            machine_test=machine_test,
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

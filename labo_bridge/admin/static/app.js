@@ -694,6 +694,7 @@ async function loadMapped(machine) {
   if (machine !== state.mappingsMachine) return; // superseded by a newer selection
   state.mappings = data.entries;
   state.editable = data.editable;
+  state.hasOrderCodes = !!data.has_order_codes;
   document.getElementById("addMappingBtn").style.display = data.editable ? "inline-flex" : "none";
   renderMappedTable(document.getElementById("mappedSearch").value);
 }
@@ -912,7 +913,10 @@ function renderMappedTable(filter = "") {
   rows.forEach((r) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td data-label="Machine Code"><span class="code-pill">${escapeHtml(r.code)}</span></td>
+      <td data-label="Machine Code"><span class="code-pill">${escapeHtml(r.code)}</span>${
+        state.hasOrderCodes && r.machine_code
+          ? `<div class="param-name" title="Nom abrégé sent to the Selectra in orders">orders: <span class="value-mono">${escapeHtml(r.machine_code)}</span>${r.preferred_for_orders ? " ★ preferred" : ""}</div>`
+          : ""}</td>
       <td data-label="Matched To">
         <div class="param-id-row">${r.param_id !== null
           ? `<span class="match-kind-badge match-kind-param" title="Matched by param_id">param_id</span><span class="param-id">#${r.param_id}</span>`
@@ -958,6 +962,11 @@ const matchedTargetsField = document.getElementById("matchedTargetsField");
 const matchedTargetsList = document.getElementById("matchedTargetsList");
 const fSearchLabel = document.getElementById("fSearchLabel");
 const modalAlert = document.getElementById("modalAlert");
+const orderCodeField = document.getElementById("orderCodeField");
+const fOrderCode = document.getElementById("fOrderCode");
+const fPreferred = document.getElementById("fPreferred");
+const orderCodeHint = document.getElementById("orderCodeHint");
+const ORDER_CODE_HINT = orderCodeHint.textContent;
 const deleteBtn = document.getElementById("deleteMappingBtn");
 
 // pickedTargets is the actual list that gets saved - almost always one
@@ -1122,6 +1131,16 @@ function openEditModal(entry, isNewFromPending = false) {
   } else {
     showPickedMatch(null);
   }
+
+  orderCodeField.hidden = !state.hasOrderCodes;
+  const builtin = !!entry.machine_code_builtin;
+  fOrderCode.value = entry.machine_code || "";
+  fPreferred.checked = !!entry.preferred_for_orders;
+  fOrderCode.disabled = builtin;
+  fPreferred.disabled = builtin;
+  orderCodeHint.textContent = builtin
+    ? "Built-in Selectra test: its Nom abrégé is fixed. Only where results are filed can be changed."
+    : ORDER_CODE_HINT;
 
   modalAlert.hidden = true;
   deleteBtn.hidden = !state.editingCode;
@@ -1292,6 +1311,9 @@ document.getElementById("modalSave").addEventListener("click", async () => {
         abbrev: t.abbrev,
         name: t.name,
       })),
+      ...(state.hasOrderCodes && !fOrderCode.disabled
+        ? { machine_code: fOrderCode.value.trim() || null, preferred_for_orders: fPreferred.checked }
+        : {}),
     });
     closeModal();
     toast(`Mapping saved for "${code}".`, "success");

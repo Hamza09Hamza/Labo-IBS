@@ -355,6 +355,16 @@
         <p class="field-hint">Search finds both lab parameters (e.g. a single value like WBC) and full exams (for tests with no single value breakdown).</p>
       </div>
 
+      <div class="field" id="orderCodeField" hidden>
+        <label for="fOrderCode">Nom abrégé (code sent to the Selectra in orders)</label>
+        <input type="text" id="fOrderCode" maxlength="4" placeholder="e.g. hdlb" autocomplete="off" spellcheck="false">
+        <label class="checkbox-row" style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:normal">
+          <input type="checkbox" id="fPreferred">
+          <span>Use this test when an order asks for this exam</span>
+        </label>
+        <p class="field-hint" id="orderCodeHint">Exactly as written in the Selectra test settings, 1 to 4 characters, upper/lower case matters. Leave empty if this test is never ordered from the clinic. Tick the box when this test replaces another Selectra test for the same exam.</p>
+      </div>
+
       <div class="modal-alert" id="modalAlert" hidden></div>
     </div>
 
