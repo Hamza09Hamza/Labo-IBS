@@ -70,6 +70,25 @@ class AdminOrderCodesCase(unittest.TestCase):
         data, _ = self.entries()
         self.assertEqual(data["builtin_order_codes"]["Cholesterol HDL"], "HDL")
 
+    def test_order_only_test_without_clinic_match(self):
+        r = self.put("PAL BIOSYSTEME", targets=[], machine_code="palb")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        e = self.entries()[1]["PAL BIOSYSTEME"]
+        self.assertEqual(e["machine_code"], "palb")
+        self.assertEqual(e["targets"], [])
+        # Matched later from the same panel.
+        self.put("PAL BIOSYSTEME", machine_code="palb",
+                 targets=[{"service_tarification_id": 481}])
+        e = self.entries()[1]["PAL BIOSYSTEME"]
+        self.assertEqual(e["targets"][0]["service_tarification_id"], 481)
+        self.assertEqual(
+            self.client.delete("/api/machines/selectra/mappings/PAL%20BIOSYSTEME").status_code, 200)
+        self.assertNotIn("PAL BIOSYSTEME", self.entries()[1])
+
+    def test_nothing_to_save_is_refused(self):
+        self.assertEqual(self.put("EMPTY", targets=[]).status_code, 400)
+        self.assertEqual(self.put("EMPTY", targets=[], machine_code="").status_code, 400)
+
     def test_other_machines_have_no_order_codes(self):
         data, _ = self.entries("cyanvision")
         self.assertFalse(data["has_order_codes"])

@@ -33,8 +33,8 @@ def upsert_entry(machine: str, code: str, targets: list, source: str = "admin",
     machine_test: {machine_code, preferred_for_orders} for the order side
     ({machine_code: None} removes it), or None to leave it untouched.
     """
-    if not targets:
-        raise ValueError("at least one target is required")
+    if not targets and not (machine_test or {}).get("machine_code"):
+        raise ValueError("pick a clinic parameter or exam, or give a Nom abrégé")
     mapping_store.save(machine, code, targets=targets, machine_test=machine_test, source=source)
 
 

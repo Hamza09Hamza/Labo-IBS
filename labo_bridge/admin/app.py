@@ -382,7 +382,8 @@ def api_ping_all_machines():
 @app.route("/api/machines/<machine>/mappings")
 def api_machine_mappings(machine):
     machine_map = mapping_store.get_maps().get(machine)
-    if machine_map is None and machine in me.list_machines():
+    if machine_map is None and (machine in me.list_machines()
+                                or mapping_store.get_machine_tests(machine)):
         machine_map = {}
     if machine_map is None:
         return jsonify({"error": f"unknown machine {machine!r}"}), 404
@@ -424,6 +425,21 @@ def api_machine_mappings(machine):
                  "service_tarification_name": t[2], "abbrev": t[3], "name": t[4]}
                 for t in targets
             ],
+            "last_value": recent["result_value"] if recent else None,
+            "last_unit": recent["unit"] if recent else None,
+            "last_seen": recent["received_at"].isoformat() if recent else None,
+            **order_codes.get(code, _NO_ORDER_CODE),
+        })
+    # Selectra tests registered with a Nom abrégé but no clinic match yet.
+    for code, test in mapping_store.get_machine_tests(machine).items():
+        if code in machine_map:
+            continue
+        recent = recent_by_code.get(code)
+        entries.append({
+            "code": code,
+            "param_id": None, "service_tarification_id": None,
+            "service_tarification_name": None, "abbrev": None, "name": None,
+            "targets": [],
             "last_value": recent["result_value"] if recent else None,
             "last_unit": recent["unit"] if recent else None,
             "last_seen": recent["received_at"].isoformat() if recent else None,
@@ -516,14 +532,15 @@ def api_upsert_mapping(machine, code):
             "abbrev": body.get("abbrev"),
             "name": body.get("name"),
         }]
-    if not targets:
-        return jsonify({"error": "at least one target (param or exam) is required"}), 400
     try:
         machine_test = _requested_machine_test(machine, code, body)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except (LookupError, _AdminConflict) as e:
         return jsonify({"error": str(e).strip("'\"")}), 409
+    if not targets and not (machine_test or {}).get("machine_code"):
+        return jsonify({"error": "pick a clinic parameter or exam to match this code to"
+                        + (", or give a Nom abrégé" if machine == "selectra" else "")}), 400
     try:
         me.upsert_entry(
             machine, code,

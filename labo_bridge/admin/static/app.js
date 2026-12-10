@@ -919,7 +919,9 @@ function renderMappedTable(filter = "") {
           ? `<div class="param-name" title="Nom abrégé sent to the Selectra in orders">orders: <span class="value-mono">${escapeHtml(r.machine_code)}</span>${r.preferred_for_orders ? " ★ preferred" : ""}</div>`
           : ""}</td>
       <td data-label="Matched To">
-        <div class="param-id-row">${r.param_id !== null
+        <div class="param-id-row">${!(r.targets || []).length
+          ? `<span class="muted-cell" title="Results from this test wait in Pending until it is matched">not matched yet</span>`
+          : r.param_id !== null
           ? `<span class="match-kind-badge match-kind-param" title="Matched by param_id">param_id</span><span class="param-id">#${r.param_id}</span>`
           : `<span class="match-kind-badge match-kind-exam" title="No single param - matched by exam (service_tarification_id) instead">service_tarification_id</span><span class="param-id">#${r.service_tarification_id}</span>`}${
             (r.targets || []).length > 1
@@ -1287,9 +1289,12 @@ document.getElementById("modalSave").addEventListener("click", async () => {
     modalAlert.textContent = "A machine test code is required.";
     return;
   }
-  if (!pickedTargets.length) {
+  const orderOnly = state.hasOrderCodes && !fOrderCode.disabled && fOrderCode.value.trim();
+  if (!pickedTargets.length && !orderOnly) {
     modalAlert.hidden = false;
-    modalAlert.textContent = "Search and pick a parameter or exam to match this code to.";
+    modalAlert.textContent = state.hasOrderCodes
+      ? "Pick a parameter or exam to match this code to, or fill in the Nom abrégé."
+      : "Search and pick a parameter or exam to match this code to.";
     return;
   }
 
