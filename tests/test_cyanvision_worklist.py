@@ -478,6 +478,13 @@ class CyanVisionWorklistCase(unittest.TestCase):
                 "last_seen": "2026-07-22T15:20:45", "source": "matched",
             },
         ]
+        # Own mapping set: the server's mappings.py may map LIPASE.
+        from labo_bridge import mapping_store, mappings as file_maps
+        previous = mapping_store._backend
+        mapping_store.set_backend(mapping_store.MemoryBackend(seed={
+            "cyanvision": {"ALP": file_maps.CYANVISION_MAP["ALP"]},
+        }))
+        self.addCleanup(mapping_store.set_backend, previous)
         selectra = SelectraHostQueryServer(self.store, armed=False, embedded=True)
         client = create_app(self.store, selectra, self.service).test_client()
         response = client.get("/api/cyanvision/tests")
