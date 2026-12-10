@@ -1,8 +1,7 @@
-# Labo Bridge API: integration guide for the clinic system
+# Labo Bridge API: Selectra integration guide
 
-This guide is for the clinic system that sends lab orders to the analyzers and
-manages test codes. The bridge sits between that system and the lab analyzers
-(Selectra, CYANVision).
+This guide is for the clinic system that sends lab orders to the Selectra and
+manages its test codes through the bridge.
 
 ## Connection
 
@@ -22,8 +21,8 @@ Every endpoint needs the token. A missing or wrong token gets `401`.
 | `201` | Created / order staged |
 | `400` | Invalid value; the response says which field |
 | `401` | Missing or wrong token |
-| `404` | Unknown machine, code or sample |
-| `409` | Conflict: the code already exists, or the analyzer code is already used |
+| `404` | Unknown code or sample |
+| `409` | Conflict: the code already exists, or the Nom abrégé is already used by another test |
 | `503` | Bridge database unreachable; nothing was saved, retry later |
 
 Errors come back as `{"error": "..."}`.
@@ -32,11 +31,11 @@ Errors come back as `{"error": "..."}`.
 
 ## 1. Test codes (mappings)
 
-A mapping says two things about one analyzer test:
+A mapping says two things about one Selectra test:
 
-- **Results:** when the analyzer sends a result for this code, which clinic
+- **Results:** when the Selectra sends a result for this test, which clinic
   exam receives it (`targets`).
-- **Orders:** which code to send to the analyzer when an order contains that
+- **Orders:** which code to send to the Selectra when an order contains that
   exam (`machine_code`).
 
 The clinic system owns these codes. Whatever it saves here is applied within
@@ -46,18 +45,15 @@ The clinic system owns these codes. Whatever it saves here is applied within
 
 | Action | Request |
 | --- | --- |
-| List everything | `GET /mappings` (optional `?machine=selectra`) |
-| List one machine | `GET /mappings/{machine}` |
-| Read one code | `GET /mappings/{machine}/{code}` |
-| Create (`409` if it exists) | `POST /mappings/{machine}` with `"code"` in the body |
-| Create or replace | `PUT /mappings/{machine}/{code}` |
-| Change only the fields sent | `PATCH /mappings/{machine}/{code}` |
-| Delete | `DELETE /mappings/{machine}/{code}` |
+| List all Selectra tests | `GET /mappings/selectra` |
+| Read one test | `GET /mappings/selectra/{code}` |
+| Create (`409` if it exists) | `POST /mappings/selectra` with `"code"` in the body |
+| Create or replace | `PUT /mappings/selectra/{code}` |
+| Change only the fields sent | `PATCH /mappings/selectra/{code}` |
+| Delete | `DELETE /mappings/selectra/{code}` |
 
-- `{machine}`: `selectra`, `cyanvision`, `xs500i`, `minividas`.
-- `{code}`: the name the analyzer prints on its results. On the Selectra this
-  is the test **Nom**, for example `HDL BIOLABO`. URL-encode it:
-  `HDL%20BIOLABO`.
+`{code}` is the test **Nom** as the Selectra prints it on results, for example
+`HDL BIOLABO`. URL-encode it: `HDL%20BIOLABO`.
 
 ### Body
 
@@ -78,13 +74,13 @@ The clinic system owns these codes. Whatever it saves here is applied within
 | Field | Rules |
 | --- | --- |
 | `targets` | Clinic exams that receive the results. Each target needs `service_tarification_id`, `param_id`, or both. `[]` means results are received but not filed (they wait for a mapping). Optional: `service_tarification_name`, `name`, `abbrev`. |
-| `machine_code` | Code sent to the analyzer in orders. **Selectra:** the test **Nom abrégé**, 1 to 4 characters, plain ASCII, **case-sensitive** (`hdlb` is not `HDLB`). Must match exactly what is configured on the analyzer. `null` removes it, and the code is then used for results only. |
+| `machine_code` | Code sent to the Selectra in orders: the test **Nom abrégé**, 1 to 4 characters, plain ASCII, **case-sensitive** (`hdlb` is not `HDLB`). Must match exactly what is configured on the Selectra. `null` removes it, and the code is then used for results only. |
 | `preferred_for_orders` | If two codes file to the same exam (for example `Cholesterol HDL` and `HDL BIOLABO` both go to 374), an order for that exam uses the preferred one. |
 
 `PUT` replaces the whole entry, so a field you leave out is cleared. `PATCH`
 changes only the fields you send.
 
-Never use `|`, `\`, `^`, `&` or line breaks in any value. The analyzer
+Never use `|`, `\`, `^`, `&` or line breaks in any value. The Selectra
 protocol uses those characters as separators, so the bridge refuses them.
 
 ### Response
@@ -105,8 +101,7 @@ protocol uses those characters as separators, so the bridge refuses them.
 }
 ```
 
-`machine_code_builtin: true` marks a Selectra code that is built into the
-bridge. You cannot change its analyzer code (`409`), but you can change its
+`machine_code_builtin: true` marks a code that is built into the bridge. You cannot change its Nom abrégé (`409`), but you can change its
 `targets`.
 
 ### Example: adding a new Selectra test
@@ -126,14 +121,14 @@ named `HDL BIOLABO` are filed on exam 374.
 
 ---
 
-## 2. Selectra orders
+## 2. Orders
 
 There are two endpoints. Both stay available, so use whichever suits you.
 
 | Endpoint | `tests` contains | Unknown test |
 | --- | --- | --- |
 | `POST /orders/selectra` | Clinic exam IDs | That test is refused |
-| `POST /orders/selectra/codes` | Analyzer codes or names | Sent to the analyzer as is |
+| `POST /orders/selectra/codes` | Selectra codes or names | Sent to the Selectra as is |
 
 Both share the following.
 
@@ -149,7 +144,7 @@ not create a second order.
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `sample_id` | yes | The tube barcode, exactly as the analyzer scans it |
+| `sample_id` | yes | The tube barcode, exactly as the Selectra scans it |
 | `patient_id` | yes | Up to 64 characters |
 | `family_name`, `given_name` | yes | Up to 80 characters each |
 | `birth_date` | yes | `YYYY-MM-DD` |
@@ -179,13 +174,13 @@ not create a second order.
 
 The bridge converts each exam to its Selectra code using the mappings.
 
-- If an exam covers several analyzer tests (for example 528 Transaminases is
+- If an exam covers several Selectra tests (for example 528 Transaminases is
   SGOT plus SGPT), add `param_id` to pick one.
 - Each test is checked on its own. Valid tests are staged, and invalid ones
   come back in `rejected_tests` (status `201`). If **every** test is invalid,
   the response is `400` and nothing is staged.
 
-### 2b. By analyzer code: `POST /orders/selectra/codes`
+### 2b. By Selectra code: `POST /orders/selectra/codes`
 
 ```json
 {
@@ -230,30 +225,6 @@ Response:
 
 `staged` means the bridge holds the order. The Selectra fetches it when the
 tube is loaded and scanned.
-
----
-
-## 3. CYANVision orders
-
-| Action | Request |
-| --- | --- |
-| Stage / replace | `POST /orders/cyanvision` |
-| Read | `GET /orders/cyanvision/{sample_id}` |
-| Cancel | `DELETE /orders/cyanvision/{sample_id}` |
-
-```json
-{
-  "external_order_id": "LIS-ORDER-7813",
-  "sample_id": "CYAN-001",
-  "family_name": "PATIENT",
-  "given_name": "BENCH",
-  "birth_date": "1980-06-15",
-  "sex": "F",
-  "test": {"service_tarification_id": 481}
-}
-```
-
-Each order holds **one test** (`test`, not `tests`).
 
 ---
 
